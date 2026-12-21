@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Runtime image for locally built FMR FreeSWITCH packages.
 # Expects the built .deb files in ./debs next to this Dockerfile.
 #
@@ -8,7 +7,9 @@
 #     --secret id=artifactory_psw,env=ARTIFACTORY_PSW \
 #     -t freeswitch:local .
 #
-# Override the package list if needed:
+# By default it installs every package found in ./debs (except -dbg, -dev,
+# freeswitch-all* and freeswitch-meta-*), plus freeswitch-conf-vanilla.
+# To choose packages yourself:
 #   --build-arg PKGS="freeswitch freeswitch-conf-vanilla freeswitch-mod-sofia ..."
 
 ARG FCR_REGISTRY=fcr.fmr.com
@@ -17,19 +18,20 @@ FROM ${FCR_REGISTRY}/fmr-base/ubuntu:24
 USER root
 ARG ARTIFACTORY_HOST=artifactory.fmr.com
 ARG DEB_COMPONENT=fmr-ap192092
-ARG PKGS="freeswitch-meta-vanilla"
+ARG PKGS=""
 
 COPY debs/ /tmp/debs/
 
 # 1. Add the FMR Artifactory repo (for libks2, sofia-sip, spandsp, signalwire-client-c).
-# 2. Turn ./debs into a local apt repo, so apt picks your "+local" builds
-#    and resolves their dependencies on each other.
-# 3. Install, then remove the repo config and credentials in the same layer.
+# 2. Turn ./debs into a local apt repo.
+# 3. Pin any "+local" version above everything else, so apt uses your builds
+#    even when Artifactory has a higher official version (e.g. 1.11.3-6~fmr).
+# 4. Install, then remove the repo config, pin and credentials in the same layer.
 RUN --mount=type=secret,id=artifactory_usr \
     --mount=type=secret,id=artifactory_psw \
     set -eu; \
     CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"; \
-    mkdir -p /etc/apt/auth.conf.d; \
+    mkdir -p /etc/apt/auth.conf.d /etc/apt/preferences.d; \
     printf 'machine %s login %s password %s\n' "$ARTIFACTORY_HOST" \
       "$(cat /run/secrets/artifactory_usr)" "$(cat /run/secrets/artifactory_psw)" \
       > /etc/apt/auth.conf.d/fmr.conf; \
@@ -40,10 +42,18 @@ RUN --mount=type=secret,id=artifactory_usr \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends apt-utils; \
     (cd /tmp/debs && apt-ftparchive packages . > Packages); \
     echo "deb [trusted=yes] file:/tmp/debs ./" > /etc/apt/sources.list.d/local.list; \
+    printf 'Package: *\nPin: version *+local*\nPin-Priority: 1001\n' \
+      > /etc/apt/preferences.d/99-local-build; \
     apt-get update -qq; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${PKGS}; \
+    if [ -z "$PKGS" ]; then \
+      PKGS="$(for f in /tmp/debs/*.deb; do dpkg-deb -f "$f" Package; done \
+              | grep -Ev -- '-dbg$|-dev$|^freeswitch-all|^freeswitch-meta-' \
+              | sort -u | tr '\n' ' ') freeswitch-conf-vanilla"; \
+    fi; \
+    echo "==> Installing: $PKGS"; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PKGS; \
     rm -f /etc/apt/sources.list.d/fmr.list /etc/apt/sources.list.d/local.list \
-          /etc/apt/auth.conf.d/fmr.conf; \
+          /etc/apt/preferences.d/99-local-build /etc/apt/auth.conf.d/fmr.conf; \
     rm -rf /tmp/debs /var/lib/apt/lists/*
 
 # SIP (internal and external profiles) and ESL. RTP is not published here.
