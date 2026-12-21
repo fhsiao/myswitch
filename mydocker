@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+# Runtime image for locally built FMR FreeSWITCH packages.
+# Expects the built .deb files in ./debs next to this Dockerfile.
+#
+# Build:
+#   docker build --platform linux/arm64 \
+#     --secret id=artifactory_usr,env=ARTIFACTORY_USR \
+#     --secret id=artifactory_psw,env=ARTIFACTORY_PSW \
+#     -t freeswitch:local .
+#
+# Override the package list if needed:
+#   --build-arg PKGS="freeswitch freeswitch-conf-vanilla freeswitch-mod-sofia ..."
+
+ARG FCR_REGISTRY=fcr.fmr.com
+FROM ${FCR_REGISTRY}/fmr-base/ubuntu:24
+
+USER root
+ARG ARTIFACTORY_HOST=artifactory.fmr.com
+ARG DEB_COMPONENT=fmr-ap192092
+ARG PKGS="freeswitch-meta-vanilla"
+
+COPY debs/ /tmp/debs/
+
+# 1. Add the FMR Artifactory repo (for libks2, sofia-sip, spandsp, signalwire-client-c).
+# 2. Turn ./debs into a local apt repo, so apt picks your "+local" builds
+#    and resolves their dependencies on each other.
+# 3. Install, then remove the repo config and credentials in the same layer.
+RUN --mount=type=secret,id=artifactory_usr \
+    --mount=type=secret,id=artifactory_psw \
+    set -eu; \
+    CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"; \
+    mkdir -p /etc/apt/auth.conf.d; \
+    printf 'machine %s login %s password %s\n' "$ARTIFACTORY_HOST" \
+      "$(cat /run/secrets/artifactory_usr)" "$(cat /run/secrets/artifactory_psw)" \
+      > /etc/apt/auth.conf.d/fmr.conf; \
+    chmod 0600 /etc/apt/auth.conf.d/fmr.conf; \
+    echo "deb [trusted=yes] https://${ARTIFACTORY_HOST}/artifactory/debian-releases-local ${CODENAME} ${DEB_COMPONENT}" \
+      > /etc/apt/sources.list.d/fmr.list; \
+    apt-get update -qq; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends apt-utils; \
+    (cd /tmp/debs && apt-ftparchive packages . > Packages); \
+    echo "deb [trusted=yes] file:/tmp/debs ./" > /etc/apt/sources.list.d/local.list; \
+    apt-get update -qq; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${PKGS}; \
+    rm -f /etc/apt/sources.list.d/fmr.list /etc/apt/sources.list.d/local.list \
+          /etc/apt/auth.conf.d/fmr.conf; \
+    rm -rf /tmp/debs /var/lib/apt/lists/*
+
+# SIP (internal and external profiles) and ESL. RTP is not published here.
+EXPOSE 5060/udp 5060/tcp 5080/udp 5080/tcp 8021/tcp
+
+CMD ["freeswitch", "-u", "freeswitch", "-g", "freeswitch", "-nonat", "-c"]
