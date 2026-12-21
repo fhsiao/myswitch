@@ -1,0 +1,3 @@
+grep -rhoE '(fcr|artifactory)[a-z0-9.-]*\.fmr\.com/[A-Za-z0-9._/-]+' \
+  --include='Dockerfile*' --include='*.yml' --include='*.yaml' --include='Jenkinsfile*' . \
+  | sort | uniq -c | sort -rn | head -20
