@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Sets up Docker on macOS with Colima, plus Portainer, lazydocker and helpers.
+# Safe to run more than once.
+set -euo pipefail
+
+say() { printf '\n==> %s\n' "$*"; }
+
+# --- 1. Homebrew -------------------------------------------------------------
+if ! command -v brew >/dev/null 2>&1; then
+  echo "Homebrew is not installed. Install it (or ask IT / Self Service) and rerun." >&2
+  exit 1
+fi
+
+# --- 2. Packages -------------------------------------------------------------
+say "Installing Colima, Docker CLI, buildx, compose, lazydocker, tree, jq"
+brew install colima docker docker-buildx docker-compose \
+  docker-credential-helper lazydocker tree jq
+
+# --- 3. Docker CLI config: plugins + macOS keychain for logins ----------------
+say "Configuring ~/.docker/config.json"
+PLUGINS="$(brew --prefix)/lib/docker/cli-plugins"
+CFG="$HOME/.docker/config.json"
+mkdir -p "$HOME/.docker"
+[ -f "$CFG" ] || echo '{}' > "$CFG"
+cp "$CFG" "$CFG.bak.$(date +%Y%m%d%H%M%S)"
+jq --arg d "$PLUGINS" '
+  .cliPluginsExtraDirs = (((.cliPluginsExtraDirs // []) + [$d]) | unique)
+  | .credsStore = "osxkeychain"
+' "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
+
+# --- 4. Rosetta (Apple Silicon only, for fast linux/amd64 builds) -------------
+ARCH="$(uname -m)"
+if [ "$ARCH" = "arm64" ]; then
+  if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+    say "Installing Rosetta (may ask for an admin password)"
+    softwareupdate --install-rosetta --agree-to-license
+  fi
+fi
+
+# --- 5. Start the Colima VM with about half the Mac's CPU and memory ----------
+CPUS=$(( $(sysctl -n hw.ncpu) / 2 ))
+MEM_GB=$(( $(sysctl -n hw.memsize) / 1073741824 / 2 ))
+[ "$CPUS" -lt 2 ] && CPUS=2
+[ "$MEM_GB" -lt 4 ] && MEM_GB=4
+
+if colima status >/dev/null 2>&1; then
+  say "Colima is already running (to resize: colima stop, then rerun this script)"
+else
+  say "Starting Colima: ${CPUS} CPUs, ${MEM_GB} GB RAM, 100 GB disk"
+  if [ "$ARCH" = "arm64" ]; then
+    colima start --cpu "$CPUS" --memory "$MEM_GB" --disk 100 \
+      --vm-type vz --vz-rosetta
+  else
+    colima start --cpu "$CPUS" --memory "$MEM_GB" --disk 100 --vm-type vz
+  fi
+fi
+docker context use colima >/dev/null
+
+# --- 6. Check the tools ------------------------------------------------------
+say "Checking Docker"
+docker version --format 'Client {{.Client.Version}} / Server {{.Server.Version}}'
+docker buildx version
+docker compose version
+
+# --- 7. Portainer ------------------------------------------------------------
+if docker ps -a --format '{{.Names}}' | grep -qx portainer; then
+  say "Portainer container already exists; making sure it is running"
+  docker start portainer >/dev/null
+else
+  say "Starting Portainer"
+  docker volume create portainer_data >/dev/null
+  if ! docker run -d --name portainer --restart=always \
+       -p 9443:9443 \
+       -v /var/run/docker.sock:/var/run/docker.sock \
+       -v portainer_data:/data \
+       portainer/portainer-ce:lts; then
+    echo "Could not pull Portainer. Docker Hub may be blocked; try an Artifactory mirror." >&2
+  fi
+fi
+
+say "Done"
+cat <<EOF
+  Portainer:   https://localhost:9443  (create the admin user within a few minutes)
+  Terminal UI: lazydocker
+  Stop / start the VM: colima stop / colima start
+  Log in again to registries: docker login fcr.fmr.com
+EOF
