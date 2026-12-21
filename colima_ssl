@@ -1,0 +1,14 @@
+# 1. See which company certificate is in use (optional)
+openssl s_client -connect registry-1.docker.io:443 -showcerts </dev/null 2>/dev/null | grep -E '^ *[0-9] s:|i:'
+
+# 2. Export the Mac's system-keychain certificates (company roots are installed there)
+security find-certificate -a -p /Library/Keychains/System.keychain > ~/corp-ca.pem
+
+# 3. Install them in the Colima VM and restart Docker there
+colima ssh -- sudo mkdir -p /usr/local/share/ca-certificates
+colima ssh -- sudo tee /usr/local/share/ca-certificates/corp-ca.crt < ~/corp-ca.pem >/dev/null
+colima ssh -- sudo update-ca-certificates
+colima ssh -- sudo systemctl restart docker
+
+# 4. Rerun the script; it will skip completed steps and retry Portainer
+bash ~/Downloads/setup-docker-mac.sh
