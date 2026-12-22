@@ -1,76 +1,10 @@
-# Runtime image for locally built FMR FreeSWITCH packages.
-# Expects the built .deb files in ./debs next to this Dockerfile.
-#
-# Build:
-#   docker build --platform linux/arm64 \
-#     --secret id=artifactory_usr,env=ARTIFACTORY_USR \
-#     --secret id=artifactory_psw,env=ARTIFACTORY_PSW \
-#     -t freeswitch:local .
-#
-# By default it installs every package found in ./debs except -dbg, -dev,
-# freeswitch-all*, freeswitch-meta-* and anything in EXCLUDE.
-# To choose packages yourself:
-#   --build-arg PKGS="freeswitch freeswitch-conf-vanilla freeswitch-mod-sofia ..."
+docker run -d --name kam --network voice \
+  -v ~/workspace_fidelity/kam-run/dispatcher.list:/usr/local/kamailio/dispatcher/dispatcher.list:ro \
+  -v ~/workspace_fidelity/kam-run/certs:/certs:ro \
+  -e SPARK_SIP_ENGINE_CERTS_CERT_PEM_FILE=/certs/cert.pem \
+  -e SPARK_SIP_ENGINE_CERTS_KEY_PEM_FILE=/certs/key.pem \
+  -e SPARK_SIP_ENGINE_CERTS_CA_PEM_FILE=/certs/ca.pem \
+  sip-engine:local
 
-ARG FCR_REGISTRY=fcr.fmr.com
-FROM ${FCR_REGISTRY}/fmr-base/ubuntu:24
-
-USER root
-ARG ARTIFACTORY_HOST=artifactory.fmr.com
-ARG DEB_COMPONENT=fmr-ap192092
-
-# Same FMR library versions as fmr/Dockerfile.build, so runtime matches the build.
-ARG LIBKS2_VERSION=2.0.11-4~fmr
-ARG LIBSOFIA_SIP_UA_VERSION=1.13.18-3~fmr
-ARG LIBSPANDSP_VERSION=3.1.1-3~fmr
-ARG LIBSIGNALWIRE_C_VERSION=2.0.5-4~fmr
-
-ARG PKGS=""
-# Modules whose dependencies don't exist on Ubuntu 24.04 (space-separated).
-ARG EXCLUDE="freeswitch-mod-vlc"
-
-COPY debs/ /tmp/debs/
-
-# Step A: with the Artifactory repo enabled, install ONLY the FMR libraries.
-# Step B: remove the Artifactory repo, so its official FreeSWITCH packages
-#         (e.g. 1.11.3-6~fmr) can't compete with yours, then install your
-#         local .debs from a local apt repo.
-RUN --mount=type=secret,id=artifactory_usr \
-    --mount=type=secret,id=artifactory_psw \
-    set -eu; \
-    export DEBIAN_FRONTEND=noninteractive; \
-    CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"; \
-    mkdir -p /etc/apt/auth.conf.d; \
-    printf 'machine %s login %s password %s\n' "$ARTIFACTORY_HOST" \
-      "$(cat /run/secrets/artifactory_usr)" "$(cat /run/secrets/artifactory_psw)" \
-      > /etc/apt/auth.conf.d/fmr.conf; \
-    chmod 0600 /etc/apt/auth.conf.d/fmr.conf; \
-    echo "deb [trusted=yes] https://${ARTIFACTORY_HOST}/artifactory/debian-releases-local ${CODENAME} ${DEB_COMPONENT}" \
-      > /etc/apt/sources.list.d/fmr.list; \
-    apt-get update -qq; \
-    echo "==> Step A: FMR libraries"; \
-    apt-get install -y --no-install-recommends apt-utils \
-      "libks2=${LIBKS2_VERSION}" \
-      "libsofia-sip-ua0=${LIBSOFIA_SIP_UA_VERSION}" \
-      "libspandsp4=${LIBSPANDSP_VERSION}" \
-      "signalwire-client-c2=${LIBSIGNALWIRE_C_VERSION}"; \
-    rm -f /etc/apt/sources.list.d/fmr.list /etc/apt/auth.conf.d/fmr.conf; \
-    echo "==> Step B: local FreeSWITCH packages"; \
-    (cd /tmp/debs && apt-ftparchive packages . > Packages); \
-    echo "deb [trusted=yes] file:/tmp/debs ./" > /etc/apt/sources.list.d/local.list; \
-    apt-get update -qq; \
-    if [ -z "$PKGS" ]; then \
-      PKGS="$(for f in /tmp/debs/*.deb; do dpkg-deb -f "$f" Package; done \
-              | grep -Ev -- '-dbg$|-dev$|^freeswitch-all|^freeswitch-meta-' \
-              | sort -u | tr '\n' ' ')"; \
-      for x in $EXCLUDE; do PKGS="$(echo " $PKGS " | sed "s/ $x / /")"; done; \
-    fi; \
-    echo "==> Installing: $PKGS"; \
-    apt-get install -y --no-install-recommends $PKGS; \
-    rm -f /etc/apt/sources.list.d/local.list; \
-    rm -rf /tmp/debs /var/lib/apt/lists/*
-
-# SIP (internal and external profiles) and ESL. RTP is not published here.
-EXPOSE 5060/udp 5060/tcp 5080/udp 5080/tcp 8021/tcp
-
-CMD ["freeswitch", "-u", "freeswitch", "-g", "freeswitch", "-nonat", "-c"]
+docker ps -a --filter name=kam
+docker logs kam 2>&1 | tail -40
