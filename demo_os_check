@@ -1,0 +1,6 @@
+echo "--- 1 kamailio"; docker ps -a --filter name=kam --format '{{.Names}} {{.Status}}'
+echo "--- 2 mac"; uname -m; python3 --version; which uv
+echo "--- 3 model"; curl -sIL https://huggingface.co/mlx-community/whisper-tiny/resolve/main/config.json | grep HTTP
+echo "--- 4 module source"; git ls-remote https://github.com/amigniter/mod_audio_stream.git HEAD
+echo "--- 5 dev package"; ls ~/workspace_fidelity/fs-run/debs | grep libfreeswitch-dev
+echo "--- 6 container to mac"; docker exec kam getent hosts host.docker.internal
