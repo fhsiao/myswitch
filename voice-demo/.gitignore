@@ -2,6 +2,9 @@ freeswitch/debs/
 freeswitch/src/
 pjsua/src/
 audio/test.wav
+audio/test.txt
 recordings/
 calls.log
+transcript.log
+bot*.log
 __pycache__/
