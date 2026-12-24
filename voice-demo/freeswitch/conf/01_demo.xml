@@ -1,0 +1,24 @@
+<include>
+  <!-- Calls from kam-demo arrive on the external profile (5080), context "public". -->
+
+  <!-- 9196: echo test. You hear yourself back. -->
+  <extension name="demo_echo">
+    <condition field="destination_number" expression="^9196$">
+      <action application="answer"/>
+      <action application="sched_hangup" data="+300"/>
+      <action application="echo"/>
+    </condition>
+  </extension>
+
+  <!-- 9000: stream the caller's audio to the receiver, 16 kHz mono PCM.
+       The last argument is text sent first, so the receiver knows whose call it is. -->
+  <extension name="demo_stream">
+    <condition field="destination_number" expression="^9000$">
+      <action application="answer"/>
+      <action application="sched_hangup" data="+300"/>
+      <action application="set" data="stream_result=${uuid_audio_stream(${uuid} start $${demo_ws_url} mono 16k uuid=${uuid};from=${caller_id_number};to=${destination_number};rate=16000)}"/>
+      <action application="log" data="NOTICE DEMO stream ${uuid} to $${demo_ws_url}: ${stream_result}"/>
+      <action application="park"/>
+    </condition>
+  </extension>
+</include>

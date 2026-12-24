@@ -1,0 +1,7 @@
+freeswitch/debs/
+freeswitch/src/
+pjsua/src/
+audio/test.wav
+recordings/
+calls.log
+__pycache__/
