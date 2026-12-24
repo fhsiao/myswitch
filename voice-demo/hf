@@ -1,0 +1,9 @@
+B=https://artifactory.fmr.com/artifactory/api/huggingfaceml
+for r in huggingfaceml-public hfmodels-releases hfmodels-prereleases; do
+  for m in mlx-community/whisper-tiny mlx-community/whisper-large-v3-turbo \
+           openai/whisper-tiny openai/whisper-large-v3-turbo openai/whisper-base.en \
+           Systran/faster-whisper-base.en Systran/faster-whisper-small.en; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $HF_TOKEN" "$B/$r/api/models/$m/revision/main")
+    echo "$code  $r  $m"
+  done
+done
